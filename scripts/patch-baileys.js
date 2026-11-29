@@ -3,6 +3,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const { pathToFileURL } = require('url')
 
 const TARGET = path.resolve(
   __dirname,
@@ -167,34 +168,50 @@ const STICKER_MESSAGE_EDITS = [
 
 function applyEdits(source, edits) {
   let out = source
+
   for (const edit of edits) {
     const first = out.indexOf(edit.anchor)
+
     if (first === -1) {
       throw new Error(`Anchor not found for "${edit.name}". Baileys version may have changed.`)
     }
+
     const second = out.indexOf(edit.anchor, first + 1)
+
     if (second !== -1) {
       throw new Error(`Anchor matched multiple times for "${edit.name}". Aborting to avoid corruption.`)
     }
-    out = out.slice(0, first + edit.anchor.length) + edit.insert + out.slice(first + edit.anchor.length)
+
+    out =
+      out.slice(0, first + edit.anchor.length) +
+      edit.insert +
+      out.slice(first + edit.anchor.length)
   }
+
   return out
 }
 
 function patchScopedBlock(source, startMarker, endMarker, edits) {
   const start = source.indexOf(startMarker)
-  if (start === -1) throw new Error(`Block start marker not found: ${startMarker}`)
+
+  if (start === -1) {
+    throw new Error(`Block start marker not found: ${startMarker}`)
+  }
+
   const end = source.indexOf(endMarker, start)
-  if (end === -1) throw new Error(`Block end marker not found: ${endMarker}`)
+
+  if (end === -1) {
+    throw new Error(`Block end marker not found: ${endMarker}`)
+  }
 
   const blockEnd = end + endMarker.length
   const patchedBlock = applyEdits(source.slice(start, blockEnd), edits)
+
   return source.slice(0, start) + patchedBlock + source.slice(blockEnd)
 }
 
-function verifyRoundTrip() {
-  delete require.cache[require.resolve(TARGET)]
-  const { proto } = require(TARGET)
+async function verifyRoundTrip() {
+  const { proto } = await import(pathToFileURL(TARGET).href)
 
   const sample = proto.Message.fromObject({
     audioStickerMessage: {
@@ -215,33 +232,45 @@ function verifyRoundTrip() {
 
   const encoded = proto.Message.encode(sample).finish()
   const decoded = proto.Message.decode(encoded)
-  const innerAudio = decoded.audioStickerMessage?.message?.stickerMessage?.audioMessage
 
-  if (!innerAudio || innerAudio.mimetype !== 'audio/ogg; codecs=opus' || innerAudio.seconds !== 4) {
-    throw new Error('Protobuf round-trip verification failed for audioStickerMessage / audioMessage')
+  const innerAudio =
+    decoded.audioStickerMessage?.message?.stickerMessage?.audioMessage
+
+  if (
+    !innerAudio ||
+    innerAudio.mimetype !== 'audio/ogg; codecs=opus' ||
+    innerAudio.seconds !== 4
+  ) {
+    throw new Error(
+      'Protobuf round-trip verification failed for audioStickerMessage / audioMessage',
+    )
   }
 }
 
-function main() {
+async function main() {
   if (!fs.existsSync(TARGET)) {
-    console.error(`[patch] Baileys WAProto not found at ${TARGET}. Run "npm install" first.`)
-    process.exit(1)
+    throw new Error(`Baileys WAProto not found at ${TARGET}. Run "npm install" first.`)
   }
 
   const original = fs.readFileSync(TARGET, 'utf8')
+
   const hasField134 = original.includes('Message.prototype.audioStickerMessage')
   const hasField26 = original.includes('StickerMessage.prototype.audioMessage')
 
   if (hasField134 && hasField26) {
-    verifyRoundTrip()
-    console.log('[patch] Baileys WAProto already supports audioStickerMessage (134) + audioMessage (26). Verified.')
+    await verifyRoundTrip()
+    console.log(
+      '[patch] Baileys WAProto already supports audioStickerMessage (134) + audioMessage (26). Verified.',
+    )
     return
   }
 
   let content = original
+
   if (!hasField134) {
     content = applyEdits(content, MESSAGE_EDITS)
   }
+
   if (!hasField26) {
     content = patchScopedBlock(
       content,
@@ -252,14 +281,16 @@ function main() {
   }
 
   fs.writeFileSync(TARGET, content, 'utf8')
-  verifyRoundTrip()
-  console.log('[patch] Patched Baileys WAProto with audioStickerMessage (134) + StickerMessage.audioMessage (26). Verified.')
+
+  await verifyRoundTrip()
+
+  console.log(
+    '[patch] Patched Baileys WAProto with audioStickerMessage (134) + StickerMessage.audioMessage (26). Verified.',
+  )
 }
 
-try {
-  main()
-} catch (err) {
+main().catch((err) => {
   console.error('[patch] Failed:', err.message)
   process.exit(1)
-  }
-    
+})
+      
