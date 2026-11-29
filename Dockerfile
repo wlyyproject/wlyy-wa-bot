@@ -8,14 +8,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package.json ./
+COPY scripts ./scripts
 
 RUN npm install
-
-RUN if [ -f node_modules/@xbibzlibrary/whatsbibz/lib/Utils/sound-sticker.js ]; then \
-      sed -i 's/fps=12/fps=24/g' node_modules/@xbibzlibrary/whatsbibz/lib/Utils/sound-sticker.js; \
-    else \
-      echo "File sound-sticker.js tidak ditemukan"; \
-    fi
 
 COPY . .
 
