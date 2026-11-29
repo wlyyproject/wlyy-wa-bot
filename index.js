@@ -1,160 +1,152 @@
 
-import makeWASocket, {
+'use strict'
+
+const makeWASocket = require('@whiskeysockets/baileys').default
+const {
   useMultiFileAuthState,
   DisconnectReason,
-  downloadVideoForSoundSticker,
-  sendVideoAsSoundSticker,
-  jidNormalizedUser
-} from '@xbibzlibrary/whatsbibz';
+} = require('@whiskeysockets/baileys')
+
+const config = require('./config')
+const {
+  StickerQueue,
+  extractCommandMedia,
+} = require('./sticker')
+
+const phoneNumber = (process.env.WHATSAPP_PHONE || '').replace(/\D/g, '')
+const authDir = config.authDir || 'auth'
+
+let reconnecting = false
 
 async function startBot() {
-  const { state, saveCreds } =
-    await useMultiFileAuthState('auth');
-
-  const phoneNumber = (process.env.WHATSAPP_PHONE || '')
-    .replace(/\D/g, '');
+  const { state, saveCreds } = await useMultiFileAuthState(authDir)
 
   const sock = makeWASocket({
     auth: state,
-    autoFollowChannel: false
-  });
+    logger: require('pino')({ level: 'silent' }),
+    printQRInTerminal: false,
+    browser: ['wlyy WA Bot', 'Chrome', '1.0.0'],
+  })
 
-  let pairingRequested = false;
+  const stickerQueue = new StickerQueue()
+  let pairingRequested = false
 
-  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('creds.update', saveCreds)
 
   sock.ev.on('connection.update', async (update) => {
-    const { connection, lastDisconnect, qr } = update;
+    const { connection, lastDisconnect } = update
 
-    if (qr && !state.creds.registered) {
-      if (!phoneNumber) {
-        console.log('Nomor belum diatur. Tambahkan WHATSAPP_PHONE di Railway.');
-      } else if (!pairingRequested) {
-        pairingRequested = true;
+    if (!state.creds.registered && phoneNumber && !pairingRequested) {
+      if (connection === 'connecting') {
+        pairingRequested = true
 
         try {
-          const code = await sock.requestPairingCode(phoneNumber);
+          const code = await sock.requestPairingCode(phoneNumber)
 
-          console.log('\n==============================');
-          console.log('KODE PAIRING WHATSAPP:');
-          console.log(code);
-          console.log('==============================\n');
-          console.log('Masukkan kode tersebut di WhatsApp.');
+          console.log('')
+          console.log('==============================')
+          console.log('KODE PAIRING WHATSAPP:')
+          console.log(code)
+          console.log('==============================')
+          console.log('Masukkan kode di WhatsApp.')
+          console.log('')
         } catch (error) {
-          console.error('Gagal meminta kode pairing:', error?.message || error);
+          pairingRequested = false
+          console.error('Gagal meminta kode pairing:', error.message)
         }
       }
     }
 
     if (connection === 'open') {
-      console.log('WhatsApp bot berhasil terhubung!');
+      reconnecting = false
+      console.log('WhatsApp bot berhasil terhubung!')
     }
 
     if (connection === 'close') {
-      const statusCode =
-        lastDisconnect?.error?.output?.statusCode;
+      const statusCode = lastDisconnect?.error?.output?.statusCode
 
-      if (statusCode !== DisconnectReason.loggedOut) {
-        console.log('Mencoba menghubungkan ulang...');
-        setTimeout(() => startBot(), 3000);
-      } else {
-        console.log('Sesi WhatsApp logout. Hubungkan ulang.');
+      if (statusCode === DisconnectReason.loggedOut) {
+        console.log('Sesi WhatsApp logout. Perlu pairing ulang.')
+        return
+      }
+
+      if (!reconnecting) {
+        reconnecting = true
+        console.log('Koneksi terputus. Mencoba menghubungkan ulang...')
+
+        setTimeout(() => {
+          reconnecting = false
+          startBot().catch(console.error)
+        }, 3000)
       }
     }
-  });
+  })
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return;
+    if (type !== 'notify') return
 
     for (const message of messages) {
       try {
-        if (!message.message || !message.key.remoteJid) continue;
+        if (!message.message || !message.key.remoteJid) continue
+        if (message.key.fromMe) continue
 
-        const jid = message.key.remoteJid;
-
-        if (message.key.fromMe) {
-          const myJid = jidNormalizedUser(sock.user.id);
-
-          if (jidNormalizedUser(jid) !== myJid) {
-            continue;
-          }
-        }
-
-        const content = message.message;
+        const jid = message.key.remoteJid
+        const content = message.message
 
         const text = (
           content.conversation ||
           content.extendedTextMessage?.text ||
+          content.imageMessage?.caption ||
           content.videoMessage?.caption ||
           ''
-        ).trim();
+        ).trim()
 
-        const command = text.toLowerCase();
+        const command = text.toLowerCase()
 
         if (command === '!ping') {
           await sock.sendMessage(
             jid,
             { text: 'pong' },
             { quoted: message }
-          );
-          continue;
+          )
+          continue
         }
 
         if (command === '!sticker') {
-          try {
-            const videoMessage =
-              content.videoMessage ||
-              content.extendedTextMessage?.contextInfo?.quotedMessage?.videoMessage;
+          const media = extractCommandMedia(content, '!sticker')
 
-            if (!videoMessage) {
-              await sock.sendMessage(
-                jid,
-                {
-                  text: 'Kirim video dengan caption !sticker atau balas video dengan !sticker.'
-                },
-                { quoted: message }
-              );
-              continue;
-            }
-
-            await sock.sendMessage(
-              jid,
-              { text: 'Sedang membuat sticker...' },
-              { quoted: message }
-            );
-
-            const video = await downloadVideoForSoundSticker(
-              message,
-              {
-                mediaHost: sock.getMediaHost?.()
-              }
-            );
-
-            await sendVideoAsSoundSticker(
-              sock,
-              jid,
-              video,
-              { quoted: message }
-            );
-
-          } catch (error) {
-            console.error('Sticker gagal:', error?.code || error);
-
+          if (!media) {
             await sock.sendMessage(
               jid,
               {
-                text: 'Gagal membuat sound sticker. Pastikan video MP4/MOV memiliki suara.'
+                text:
+                  'Cara membuat stiker:\n\n' +
+                  '• Kirim foto dengan caption !sticker\n' +
+                  '• Kirim video dengan caption !sticker\n' +
+                  '• Balas foto atau video dengan !sticker',
               },
               { quoted: message }
-            );
+            )
+            continue
           }
-        }
 
+          await sock.sendMessage(
+            jid,
+            { text: 'Sedang membuat stiker...' },
+            { quoted: message }
+          )
+
+          stickerQueue.enqueue(sock, message, media)
+        }
       } catch (error) {
-        console.error('Kesalahan pesan:', error);
+        console.error('[bot] Kesalahan pesan:', error.message)
       }
     }
-  });
+  })
 }
 
-startBot().catch(console.error);
+startBot().catch((error) => {
+  console.error('[bot] Gagal menjalankan bot:', error)
+  process.exit(1)
+})
+          
