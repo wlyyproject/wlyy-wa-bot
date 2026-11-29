@@ -1,3 +1,4 @@
+
 'use strict'
 
 const config = require('./config')
@@ -31,14 +32,28 @@ async function startBot() {
 
   const stickerQueue = new StickerQueue()
   let pairingRequested = false
+  let socketClosed = false
+  let pairingTimer = null
 
   sock.ev.on('creds.update', saveCreds)
 
-  sock.ev.on('connection.update', async (update) => {
+  sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect } = update
 
-    if (!state.creds.registered && phoneNumber && !pairingRequested) {
-      if (connection === 'connecting') {
+    if (
+      connection === 'connecting' &&
+      !state.creds.registered &&
+      phoneNumber &&
+      !pairingRequested &&
+      !pairingTimer
+    ) {
+      console.log('Menunggu koneksi WhatsApp siap sebelum meminta kode pairing...')
+
+      pairingTimer = setTimeout(async () => {
+        pairingTimer = null
+
+        if (socketClosed || state.creds.registered || pairingRequested) return
+
         pairingRequested = true
 
         try {
@@ -53,17 +68,28 @@ async function startBot() {
           console.log('')
         } catch (error) {
           pairingRequested = false
-          console.error('Gagal meminta kode pairing:', error.message)
+          console.error(
+            'Gagal meminta kode pairing:',
+            error?.message || error
+          )
         }
-      }
+      }, 5000)
     }
 
     if (connection === 'open') {
+      socketClosed = false
       reconnecting = false
       console.log('WhatsApp bot berhasil terhubung!')
     }
 
     if (connection === 'close') {
+      socketClosed = true
+
+      if (pairingTimer) {
+        clearTimeout(pairingTimer)
+        pairingTimer = null
+      }
+
       const statusCode = lastDisconnect?.error?.output?.statusCode
 
       if (statusCode === DisconnectReason.loggedOut) {
