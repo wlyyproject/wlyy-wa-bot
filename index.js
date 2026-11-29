@@ -1,11 +1,4 @@
-
 'use strict'
-
-const makeWASocket = require('@whiskeysockets/baileys').default
-const {
-  useMultiFileAuthState,
-  DisconnectReason,
-} = require('@whiskeysockets/baileys')
 
 const config = require('./config')
 const {
@@ -19,6 +12,14 @@ const authDir = config.authDir || 'auth'
 let reconnecting = false
 
 async function startBot() {
+  const baileys = await import('@whiskeysockets/baileys')
+
+  const makeWASocket = baileys.default
+  const {
+    useMultiFileAuthState,
+    DisconnectReason,
+  } = baileys
+
   const { state, saveCreds } = await useMultiFileAuthState(authDir)
 
   const sock = makeWASocket({
@@ -149,4 +150,3 @@ startBot().catch((error) => {
   console.error('[bot] Gagal menjalankan bot:', error)
   process.exit(1)
 })
-          
