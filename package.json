@@ -1,19 +1,18 @@
 
 {
   "name": "wlyy-wa-bot",
-  "version": "1.1.0",
-  "description": "WhatsApp sticker bot: photo, animated and sound stickers",
+  "version": "1.0.0",
+  "type": "module",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
-    "postinstall": "node scripts/patch-baileys.js",
-    "check": "node --check index.js && node --check config.js && node --check exif.js && node --check media.js && node --check sticker.js && node --check scripts/patch-baileys.js"
+    "start": "node index.js"
   },
   "engines": {
     "node": "20.x"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "7.0.0-rc14",
-    "pino": "^10.4.0"
+    "@xbibzlibrary/whatsbibz": "2.1.0",
+    "qrcode": "^1.5.4",
+    "pino": "^9.6.0"
   }
 }
