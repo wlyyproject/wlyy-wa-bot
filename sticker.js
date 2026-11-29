@@ -1,4 +1,3 @@
-
 'use strict'
 
 const fs = require('fs')
@@ -6,14 +5,12 @@ const path = require('path')
 const { execFile } = require('child_process')
 const pino = require('pino')
 
-const {
-  downloadContentFromMessage,
-  prepareWAMessageMedia,
-  generateWAMessageFromContent,
-} = require('@whiskeysockets/baileys')
-
 const config = require('./config')
-const { buildStickerExif } = require('./exif')
+const {
+  buildStickerExif,
+  injectWebpExif,
+} = require('./exif')
+
 const {
   probeMedia,
   videoToAnimatedWebp,
@@ -87,6 +84,9 @@ function extractCommandVideo(rawMessage, command) {
 }
 
 async function downloadBuffer(message, type) {
+  const { downloadContentFromMessage } =
+    await import('@whiskeysockets/baileys')
+
   const stream = await downloadContentFromMessage(message, type)
   const chunks = []
 
@@ -173,7 +173,7 @@ class StickerQueue {
 
     const raw = fs.readFileSync(outputPath)
 
-    return require('./exif').injectWebpExif(
+    return injectWebpExif(
       raw,
       this.exifPayload,
       { width: 512, height: 512 }
@@ -181,6 +181,11 @@ class StickerQueue {
   }
 
   async processJob({ sock, message, media }) {
+    const {
+      prepareWAMessageMedia,
+      generateWAMessageFromContent,
+    } = await import('@whiskeysockets/baileys')
+
     const jid = message.key.remoteJid
     const id = (message.key.id || `job-${Date.now()}`)
       .replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -198,6 +203,7 @@ class StickerQueue {
       )
 
       if (!input.length) throw new Error('Media kosong')
+
       if (input.length > this.maxBytes) {
         throw new Error('Ukuran media terlalu besar')
       }
@@ -205,7 +211,10 @@ class StickerQueue {
       fs.writeFileSync(inputPath, input)
 
       if (media.type === 'image') {
-        const sticker = await this.makeImageSticker(inputPath, webpPath)
+        const sticker = await this.makeImageSticker(
+          inputPath,
+          webpPath
+        )
 
         await sock.sendMessage(jid, { sticker })
         await react(sock, message, '✅')
@@ -303,5 +312,5 @@ module.exports = {
   extractCommandMedia,
   extractCommandVideo,
   unwrapMessage,
-  }
+    }
         
